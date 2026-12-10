@@ -5,7 +5,6 @@ import {
     TERRAIN_FRAG_PARS, TERRAIN_FRAG_COLOR
 } from './shaders/terrain.glsl.js';
 import { WIND_MIST_VERT, WIND_MIST_FRAG } from './shaders/windMist.glsl.js';
-import { SNOW_VERT, SNOW_FRAG } from './shaders/snow.glsl.js';
 
 // --- Scene Initialization ---
 const container = document.getElementById('canvas-container');
@@ -231,50 +230,119 @@ const innerCoreLight2 = new THREE.PointLight(0xffffff, 1.8, 6.0, 1.5);
 innerCoreLight2.position.set(0.2, 0.4, 0);
 scene.add(innerCoreLight2);
 
-// --- GPU Snow Particle System (fully shader-driven, zero CPU per frame) ---
-function createGpuSnow() {
-    const COUNT  = 1400;
-    const BOUNDS = 28; // half-extent of spawn volume
+// --- GLB Snowflake Particle System (animated 3D flakes from scene GLB) ---
+let glbSnowfall = null;
 
-    const positions = new Float32Array(COUNT * 3);
-    const speeds    = new Float32Array(COUNT);
-    const seeds     = new Float32Array(COUNT);
-    const sizes     = new Float32Array(COUNT);
+function createGlbSnowfall(flakeGeo, flakeSourceMat) {
+    const COUNT = 1400;
+    const BOUNDS_X = 24;
+    const BOUNDS_Z = 24;
+    const MIN_Y = -0.5;
+    const MAX_Y = 18.0;
+
+    const flakeMat = flakeSourceMat.clone();
+    flakeMat.transparent = true;
+    flakeMat.depthWrite = false;
+    flakeMat.side = THREE.DoubleSide;
+
+    const instancedMesh = new THREE.InstancedMesh(flakeGeo, flakeMat, COUNT);
+    instancedMesh.castShadow = false;
+    instancedMesh.receiveShadow = false;
+    instancedMesh.frustumCulled = false;
+
+    const dummy = new THREE.Object3D();
+    const particles = [];
 
     for (let i = 0; i < COUNT; i++) {
-        positions[i*3]   = (Math.random() - 0.5) * BOUNDS * 2;
-        positions[i*3+1] = Math.random() * BOUNDS * 0.9 - 2;
-        positions[i*3+2] = (Math.random() - 0.5) * BOUNDS * 2;
-        speeds[i]  = 0.18 + Math.random() * 0.42;
-        seeds[i]   = Math.random() * 100.0;
-        sizes[i]   = 1.4 + Math.random() * 2.0; // base point size
+        // Mostly small crisp flakes with a small fraction of larger hero crystal flakes
+        const isHeroFlake = Math.random() < 0.08;
+        const scale = isHeroFlake
+            ? 0.045 + Math.random() * 0.035
+            : 0.016 + Math.random() * 0.026;
+
+        const p = {
+            x: (Math.random() - 0.5) * BOUNDS_X * 2,
+            y: MIN_Y + Math.random() * (MAX_Y - MIN_Y),
+            z: (Math.random() - 0.5) * BOUNDS_Z * 2,
+            fallSpeed: 0.45 + Math.random() * 0.85,
+            windSpeed: 0.25 + Math.random() * 0.55,
+            swayAmp: 0.18 + Math.random() * 0.35,
+            swayFreq: 0.5 + Math.random() * 0.8,
+            seed: Math.random() * Math.PI * 2,
+            scale,
+            roll: Math.random() * Math.PI * 2,
+            rollSpeed: (Math.random() - 0.5) * 0.9
+        };
+        particles.push(p);
+
+        const dx = p.x - camera.position.x;
+        const dy = p.y - camera.position.y;
+        const dz = p.z - camera.position.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const nearScale = distSq < 2.25
+            ? Math.max(0, (Math.sqrt(distSq) - 0.5) / 1.0)
+            : 1.0;
+
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.quaternion.copy(camera.quaternion);
+        dummy.rotateZ(p.roll);
+        dummy.scale.setScalar(p.scale * nearScale);
+        dummy.updateMatrix();
+        instancedMesh.setMatrixAt(i, dummy.matrix);
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aSpeed',   new THREE.BufferAttribute(speeds, 1));
-    geo.setAttribute('aSeed',    new THREE.BufferAttribute(seeds, 1));
-    geo.setAttribute('aSize',    new THREE.BufferAttribute(sizes, 1));
+    instancedMesh.instanceMatrix.needsUpdate = true;
+    scene.add(instancedMesh);
 
-    const mat = new THREE.ShaderMaterial({
-        vertexShader:   SNOW_VERT,
-        fragmentShader: SNOW_FRAG,
-        uniforms: {
-            uTime:    { value: 0 },
-            uBounds:  { value: BOUNDS },
-            uOpacity: { value: 0.55 }
-        },
-        transparent: true,
-        depthWrite:  false,
-        blending:    THREE.NormalBlending
-    });
-
-    const pts = new THREE.Points(geo, mat);
-    scene.add(pts);
-    return pts;
+    return {
+        mesh: instancedMesh,
+        particles,
+        dummy,
+        boundsX: BOUNDS_X,
+        boundsZ: BOUNDS_Z,
+        minY: MIN_Y,
+        maxY: MAX_Y
+    };
 }
 
-const gpuSnow = createGpuSnow();
+function updateGlbSnowfall(system, elapsedTime, delta) {
+    const { mesh, particles, dummy, boundsX, boundsZ, minY, maxY } = system;
+
+    for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+
+        p.x += p.windSpeed * delta;
+        p.y -= p.fallSpeed * delta;
+        p.z += Math.sin(elapsedTime * p.swayFreq + p.seed) * p.swayAmp * delta;
+        p.roll += p.rollSpeed * delta;
+
+        if (p.y < minY) {
+            p.y = maxY;
+            p.x = (Math.random() - 0.5) * boundsX * 2;
+            p.z = (Math.random() - 0.5) * boundsZ * 2;
+        }
+        if (p.x > boundsX) p.x = -boundsX;
+        if (p.z > boundsZ) p.z = -boundsZ;
+        if (p.z < -boundsZ) p.z = boundsZ;
+
+        const dx = p.x - camera.position.x;
+        const dy = p.y - camera.position.y;
+        const dz = p.z - camera.position.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const nearScale = distSq < 2.25
+            ? Math.max(0, (Math.sqrt(distSq) - 0.5) / 1.0)
+            : 1.0;
+
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.quaternion.copy(camera.quaternion);
+        dummy.rotateZ(p.roll);
+        dummy.scale.setScalar(p.scale * nearScale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+}
 
 // --- GPU Wind Mist / Ground Blizzard Smoke System ---
 function createWindMistSystem() {
@@ -355,17 +423,33 @@ const TELEMETRY_IDS = [
 const loader = new GLTFLoader();
 
 loader.load(
-    '/models/igloo_scene.glb',
+    '/models/igloo_snowfall.glb',
     (gltf) => {
         const model = gltf.scene;
         let blockIndex = 0;
+        let snowflakeSource = null;
+        let flakeMaterialSource = null;
 
         model.traverse((child) => {
             if (child.isMesh) {
+                const name = child.name;
+
+                // 0. Hide GLB snowfall emitter cube and capture Snowflake geometry / Flake material
+                if (name === 'Snowfall_Emitter' || name === 'Snowflake' || (child.material && child.material.name === 'Flake')) {
+                    child.visible = false;
+                    child.castShadow = false;
+                    child.receiveShadow = false;
+                    if (name === 'Snowflake') {
+                        snowflakeSource = child;
+                    }
+                    if (child.material && child.material.name === 'Flake' && !flakeMaterialSource) {
+                        flakeMaterialSource = child.material;
+                    }
+                    return;
+                }
+
                 child.castShadow = true;
                 child.receiveShadow = true;
-
-                const name = child.name;
 
                 // 1. Interior Core: remove blue sphere and make transparent
                 if (name === 'Igloo_Inner_Core' || (child.material && child.material.name === 'M_Inner_Glow')) {
@@ -423,7 +507,7 @@ loader.load(
                                         float fresnel = pow(1.0 - clamp(dot(nDir, vDir), 0.0, 1.0), 1.8);
 
                                         float glowFactor = innerSidesGlow * (fresnel * 0.45 + 0.45);
-                                        vec3 glowCol = vec3(0.55, 0.85, 1.0);
+                                        vec3 glowCol = vec3(1.0, 1.0, 1.0);
                                         gl_FragColor.rgb += glowCol * glowFactor * uHover * 0.65;
                                     }
                                 }`
@@ -488,6 +572,15 @@ loader.load(
 
         scene.add(model);
 
+        if (snowflakeSource) {
+            // Rotate the GLB Plane geometry from YZ plane into XY plane (+Z normal) for clean camera billboarding
+            const flakeGeo = snowflakeSource.geometry.clone();
+            flakeGeo.rotateY(Math.PI / 2);
+            glbSnowfall = createGlbSnowfall(flakeGeo, snowflakeSource.material);
+        } else if (flakeMaterialSource) {
+            glbSnowfall = createGlbSnowfall(new THREE.PlaneGeometry(2, 2), flakeMaterialSource);
+        }
+
         // Fade out loading indicator once loaded
         if (statusContainer) {
             setTimeout(() => {
@@ -502,7 +595,7 @@ loader.load(
         }
     },
     (error) => {
-        console.error('Error loading /models/igloo_scene.glb:', error);
+        console.error('Error loading /models/igloo_snowfall.glb:', error);
         if (statusText) statusText.textContent = 'Failed to load 3D scene';
     }
 );
@@ -707,11 +800,14 @@ function renderPlexusHUD(activeBlocks) {
 // --- Animation Loop ---
 const clock = new THREE.Clock();
 const tempVec = new THREE.Vector3();
+let prevElapsedTime = 0;
 
 function animate() {
     requestAnimationFrame(animate);
 
     const elapsedTime = clock.getElapsedTime();
+    const delta = Math.min(elapsedTime - prevElapsedTime, 0.05);
+    prevElapsedTime = elapsedTime;
 
     // Smooth lerp mouse tracking
     mouse.x += (mouse.targetX - mouse.x) * 0.045;
@@ -826,8 +922,10 @@ function animate() {
         innerCoreLight2.intensity = THREE.MathUtils.lerp(1.8, 2.6, openFactor);
     }
 
-    // --- GPU Snow: just advance time uniform, GPU does the rest ---
-    gpuSnow.material.uniforms.uTime.value = elapsedTime;
+    // --- GLB Snowflakes: animate instanced Snowflake meshes from scene GLB ---
+    if (glbSnowfall) {
+        updateGlbSnowfall(glbSnowfall, elapsedTime, delta);
+    }
 
     // --- Wind Mist: advance shared time, drift each quad in +X wind direction ---
     windMist.sharedUniforms.uTime.value = elapsedTime;
