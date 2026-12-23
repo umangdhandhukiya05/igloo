@@ -421,6 +421,65 @@ const TELEMETRY_IDS = [
 
 // --- Load GLB Model ---
 const loader = new GLTFLoader();
+let terrainForegroundMesh = null;
+let santaModel = null;
+let santaMixer = null;
+let santaIdleMinYOffset = 0;
+let activeSantaKey = '1';
+const santaActions = {};
+const SANTA_ANIM_CLIPS = {
+    '1': 'Santa_1_Idle',
+    '2': 'Santa_2_Dance',
+    '3': 'Santa_3_HighFive',
+    '4': 'Santa_4_HoHoHo',
+    '5': 'Santa_5_JumpJoy'
+};
+const SANTA_POS_X = 6.4;
+const SANTA_POS_Z = -1.5;
+const SANTA_SCALE = 0.38;
+
+function snapSantaToGround() {
+    if (!santaModel) return;
+    let groundY = -0.04;
+    if (terrainForegroundMesh) {
+        terrainForegroundMesh.updateMatrixWorld(true);
+        const downRay = new THREE.Raycaster(
+            new THREE.Vector3(SANTA_POS_X, 15, SANTA_POS_Z),
+            new THREE.Vector3(0, -1, 0)
+        );
+        const hits = downRay.intersectObject(terrainForegroundMesh, false);
+        if (hits.length > 0) {
+            groundY = hits[0].point.y;
+        }
+    }
+    santaModel.position.y = groundY + santaIdleMinYOffset;
+}
+
+function updateSantaDockUI(key) {
+    const buttons = document.querySelectorAll('#santa-dock .santa-btn');
+    buttons.forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.anim === key);
+    });
+}
+
+function playSantaAnimation(key) {
+    const nextAction = santaActions[key];
+    if (!nextAction) return;
+    if (activeSantaKey === key && nextAction.isRunning()) return;
+
+    const prevAction = santaActions[activeSantaKey];
+    if (prevAction && prevAction !== nextAction) {
+        prevAction.fadeOut(0.32);
+    }
+
+    nextAction.reset();
+    nextAction.setLoop(THREE.LoopRepeat, Infinity);
+    nextAction.fadeIn(0.32);
+    nextAction.play();
+
+    activeSantaKey = key;
+    updateSantaDockUI(key);
+}
 
 loader.load(
     '/models/igloo_snowfall.glb',
@@ -566,11 +625,15 @@ loader.load(
                     const isFG = name === 'Terrain_Foreground';
                     child.material = isFG ? terrainForegroundMat : terrainMountainsMat;
                     child.receiveShadow = true;
+                    if (isFG) {
+                        terrainForegroundMesh = child;
+                    }
                 }
             }
         });
 
         scene.add(model);
+        snapSantaToGround();
 
         if (snowflakeSource) {
             // Rotate the GLB Plane geometry from YZ plane into XY plane (+Z normal) for clean camera billboarding
@@ -599,6 +662,110 @@ loader.load(
         if (statusText) statusText.textContent = 'Failed to load 3D scene';
     }
 );
+
+// --- Load Santa Claus GLB Model (placed on the right side of the igloo) ---
+// Exact linear RGB midpoints from santa_claus.blend procedural ColorRamps (not exported by glTF)
+const SANTA_FALLBACK_COLORS = {
+    Santa_Red: [0.508, 0.0075, 0.0095],
+    Santa_Boot: [0.130, 0.0325, 0.0115],
+    Santa_Glove: [0.1345, 0.033, 0.011],
+    Santa_Gold: [0.4825, 0.259, 0.0175],
+    Santa_Sack: [0.1545, 0.0415, 0.012],
+    Santa_Beard: [0.804, 0.6855, 0.485],
+    Santa_Hair: [0.689, 0.510, 0.2445]
+};
+
+loader.load(
+    '/models/santa_claus.glb',
+    (gltf) => {
+        santaModel = gltf.scene;
+        santaModel.traverse((child) => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+
+                const mat = child.material;
+                if (
+                    mat &&
+                    !mat.map &&
+                    !child.geometry.attributes.color &&
+                    mat.color &&
+                    mat.color.r > 0.99 &&
+                    mat.color.g > 0.99 &&
+                    mat.color.b > 0.99 &&
+                    SANTA_FALLBACK_COLORS[mat.name] !== undefined
+                ) {
+                    mat.color.setRGB(...SANTA_FALLBACK_COLORS[mat.name]);
+                    mat.needsUpdate = true;
+                }
+            }
+        });
+
+        santaModel.scale.setScalar(SANTA_SCALE);
+        santaModel.position.set(SANTA_POS_X, 0, SANTA_POS_Z);
+        santaModel.rotation.y = Math.atan2(
+            baseCamPos.x - SANTA_POS_X,
+            baseCamPos.z - SANTA_POS_Z
+        );
+
+        if (gltf.animations && gltf.animations.length > 0) {
+            santaMixer = new THREE.AnimationMixer(santaModel);
+
+            Object.entries(SANTA_ANIM_CLIPS).forEach(([key, clipName]) => {
+                const clip = THREE.AnimationClip.findByName(gltf.animations, clipName);
+                if (clip) {
+                    const action = santaMixer.clipAction(clip);
+                    action.setLoop(THREE.LoopRepeat, Infinity);
+                    santaActions[key] = action;
+                }
+            });
+
+            const initialAction = santaActions['1'] || santaMixer.clipAction(gltf.animations[0]);
+            if (initialAction) {
+                initialAction.play();
+                santaMixer.update(0);
+            }
+        }
+
+        santaModel.updateMatrixWorld(true);
+        const idleBox = new THREE.Box3().setFromObject(santaModel);
+        santaIdleMinYOffset = santaModel.position.y - idleBox.min.y;
+
+        scene.add(santaModel);
+        snapSantaToGround();
+        updateSantaDockUI(activeSantaKey);
+    },
+    undefined,
+    (error) => {
+        console.error('Error loading /models/santa_claus.glb:', error);
+    }
+);
+
+// --- Santa Animation Controls (Desktop GUI + Keys 1-5) ---
+document.querySelectorAll('#santa-dock .santa-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const key = btn.dataset.anim;
+        if (key) playSantaAnimation(key);
+    });
+});
+
+window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    let key = null;
+    if (e.key >= '1' && e.key <= '5') {
+        key = e.key;
+    } else if (e.code && e.code.startsWith('Numpad')) {
+        const num = e.code.replace('Numpad', '');
+        if (num >= '1' && num <= '5') key = num;
+    }
+
+    if (key) {
+        playSantaAnimation(key);
+    }
+});
 
 // --- Mouse Interaction & Raycasting ---
 const mouse = { x: 0, y: 0, targetX: 0, targetY: 0 };
@@ -920,6 +1087,11 @@ function animate() {
     }
     if (innerCoreLight2) {
         innerCoreLight2.intensity = THREE.MathUtils.lerp(1.8, 2.6, openFactor);
+    }
+
+    // --- Santa idle animation ---
+    if (santaMixer) {
+        santaMixer.update(delta);
     }
 
     // --- GLB Snowflakes: animate instanced Snowflake meshes from scene GLB ---

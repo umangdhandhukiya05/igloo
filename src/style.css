@@ -206,4 +206,127 @@ html, body {
   .manifesto-block {
     display: none;
   }
+
+  .santa-dock {
+    display: none;
+  }
+}
+
+/* Desktop Santa Animation Dock */
+.santa-dock {
+  position: fixed;
+  bottom: 2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 16px;
+  background: rgba(24, 32, 43, 0.44);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 18px 42px rgba(14, 21, 31, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.santa-dock-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.72);
+  text-transform: uppercase;
+}
+
+.santa-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6ee7b7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, 0.85);
+}
+
+.santa-title {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.santa-hint {
+  margin-left: auto;
+  font-size: 0.62rem;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.santa-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.santa-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.46rem 0.78rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.86);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.18s ease,
+    box-shadow 0.2s ease;
+}
+
+.santa-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.santa-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #ffffff;
+  color: #1c2633;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(255, 255, 255, 0.22);
+}
+
+.santa-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.25rem;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.santa-btn.active .santa-key {
+  background: rgba(28, 38, 51, 0.12);
+  color: #1c2633;
+  border-color: rgba(28, 38, 51, 0.18);
 }
